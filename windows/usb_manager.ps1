@@ -1,43 +1,48 @@
-
+cd ~/PeekShield && cat > windows/usb_manager.ps1 <<'EOF'
 # ==========================================================
 # PeekShield - USB Storage Discovery
-# Author / Publisher: Parmindersinghbti
+# Author: Parmindersinghbti
 # Purpose: Discover connected USB storage devices.
-# Safety: Discovery only. No devices are modified.
+# Safety: Read-only. No devices are modified.
 # ==========================================================
 
 $ErrorActionPreference = "Stop"
 
 try {
+    $disks = @(Get-Disk | Where-Object { $_.BusType -eq "USB" })
+    $cimDisks = @(Get-CimInstance -ClassName Win32_DiskDrive)
 
-    # Retrieve disk information from Windows.
-    $disks = Get-CimInstance -ClassName Win32_DiskDrive
-
-    # Keep only USB-connected storage devices.
     $devices = @(
         foreach ($disk in $disks) {
+            $cimDisk = $cimDisks | Where-Object {
+                $_.Index -eq $disk.Number
+            } | Select-Object -First 1
 
-            if ($disk.InterfaceType -ne "USB") {
-                continue
+            $instanceId = $null
+            if ($cimDisk -and $cimDisk.PNPDeviceID) {
+                $instanceId = $cimDisk.PNPDeviceID
+            }
+            elseif ($disk.UniqueId) {
+                $instanceId = $disk.UniqueId
             }
 
-            if ([string]::IsNullOrWhiteSpace($disk.PNPDeviceID)) {
+            if ([string]::IsNullOrWhiteSpace($instanceId)) {
                 continue
             }
 
             [PSCustomObject]@{
-                device_name        = $disk.Model
-                device_instance_id = $disk.PNPDeviceID
-                interface_type     = $disk.InterfaceType
-                media_type         = $disk.MediaType
+                device_name        = if ($cimDisk) { $cimDisk.Model } else { $disk.FriendlyName }
+                device_instance_id = $instanceId
+                interface_type     = "USB"
+                media_type         = if ($cimDisk) { $cimDisk.MediaType } else { "Unknown" }
                 device_type        = "USB Storage"
                 detection_status   = "Connected"
                 size_bytes         = $disk.Size
+                disk_number        = $disk.Number
             }
         }
     )
 
-    # Create structured discovery response.
     $result = [PSCustomObject]@{
         tool         = "PeekShield"
         author       = "Parmindersinghbti"
@@ -47,13 +52,10 @@ try {
         timestamp    = (Get-Date).ToUniversalTime().ToString("o")
     }
 
-    # Return JSON for the controller.
     $result | ConvertTo-Json -Depth 5
-
     exit 0
 }
 catch {
-
     $errorResult = [PSCustomObject]@{
         tool      = "PeekShield"
         status    = "error"
@@ -62,6 +64,6 @@ catch {
     }
 
     $errorResult | ConvertTo-Json -Depth 5
-
     exit 1
 }
+EOF
