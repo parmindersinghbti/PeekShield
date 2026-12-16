@@ -1,4 +1,4 @@
-cd ~/PeekShield && cat > windows/usb_manager.ps1 <<'EOF'
+
 # ==========================================================
 # PeekShield - USB Storage Discovery
 # Author: Parmindersinghbti
@@ -9,16 +9,22 @@ cd ~/PeekShield && cat > windows/usb_manager.ps1 <<'EOF'
 $ErrorActionPreference = "Stop"
 
 try {
-    $disks = @(Get-Disk | Where-Object { $_.BusType -eq "USB" })
+    # Find USB storage disks, including UASP devices.
+    $disks = @(Get-Disk | Where-Object {
+        $_.BusType -eq "USB"
+    })
+
     $cimDisks = @(Get-CimInstance -ClassName Win32_DiskDrive)
 
     $devices = @(
         foreach ($disk in $disks) {
-            $cimDisk = $cimDisks | Where-Object {
-                $_.Index -eq $disk.Number
-            } | Select-Object -First 1
+
+            $cimDisk = $cimDisks |
+                Where-Object { $_.Index -eq $disk.Number } |
+                Select-Object -First 1
 
             $instanceId = $null
+
             if ($cimDisk -and $cimDisk.PNPDeviceID) {
                 $instanceId = $cimDisk.PNPDeviceID
             }
@@ -31,10 +37,21 @@ try {
             }
 
             [PSCustomObject]@{
-                device_name        = if ($cimDisk) { $cimDisk.Model } else { $disk.FriendlyName }
+                device_name        = if ($cimDisk) {
+                    $cimDisk.Model
+                } else {
+                    $disk.FriendlyName
+                }
+
                 device_instance_id = $instanceId
                 interface_type     = "USB"
-                media_type         = if ($cimDisk) { $cimDisk.MediaType } else { "Unknown" }
+
+                media_type         = if ($cimDisk) {
+                    $cimDisk.MediaType
+                } else {
+                    "Unknown"
+                }
+
                 device_type        = "USB Storage"
                 detection_status   = "Connected"
                 size_bytes         = $disk.Size
@@ -66,4 +83,3 @@ catch {
     $errorResult | ConvertTo-Json -Depth 5
     exit 1
 }
-EOF
