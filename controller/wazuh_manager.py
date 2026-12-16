@@ -3,11 +3,13 @@
 PeekShield - Wazuh Agent Manager
 
 Loads deployment settings and securely retrieves Wazuh credentials.
-Connects to the Wazuh API and retrieves agent information.
+Connects to the Wazuh API, retrieves agents, and dispatches
+approved Active Response commands to a selected agent.
 """
 
 import json
 import os
+import re
 from pathlib import Path
 
 import keyring
@@ -36,12 +38,9 @@ class WazuhManager:
 
         self.token = None
         self.ca_bundle = os.getenv("WAZUH_CA_BUNDLE")
-
         config = {}
 
-        # Load saved configuration when explicit settings are not supplied.
         if api_url is None and username is None and password is None:
-
             config_file = get_config_file()
 
             if config_file.exists():
@@ -73,10 +72,8 @@ class WazuhManager:
             os.getenv("WAZUH_VERIFY_SSL", "true").lower() == "true"
         )
 
-        # Use an explicitly supplied password first.
         self.password = password
 
-        # Otherwise retrieve it from the OS credential manager.
         if not self.password and self.username and config:
             try:
                 self.password = keyring.get_password(
@@ -89,7 +86,6 @@ class WazuhManager:
                     "from the OS credential manager."
                 ) from error
 
-        # Environment-variable fallback for deployments using env settings.
         if not self.password:
             self.password = os.getenv("WAZUH_API_PASSWORD", "")
 
@@ -109,7 +105,6 @@ class WazuhManager:
 
     def get_verify_setting(self):
         """Return the configured SSL verification setting."""
-
         return self.ca_bundle or self.verify_ssl
 
     def authenticate(self):
@@ -137,17 +132,23 @@ class WazuhManager:
 
         return True
 
-    def get_agents(self):
-        """Retrieve Wazuh agents."""
+    def _headers(self):
+        """Return authenticated API headers."""
 
         if not self.token:
             self.authenticate()
 
-        url = f"{self.api_url}/agents"
+        return {
+            "Authorization": f"Bearer {self.token}",
+            "Content-Type": "application/json"
+        }
+
+    def get_agents(self):
+        """Retrieve Wazuh agents."""
 
         response = requests.get(
-            url,
-            headers={"Authorization": f"Bearer {self.token}"},
+            f"{self.api_url}/agents",
+            headers=self._headers(),
             params={"limit": 500},
             verify=self.get_verify_setting(),
             timeout=15
@@ -175,3 +176,46 @@ class WazuhManager:
             agent for agent in self.get_agents()
             if agent.get("status") == "active"
         ]
+
+    def run_active_response(self, agent_id, command, arguments):
+        """
+        Dispatch a configured Active Response command to one agent.
+
+        This confirms dispatch by Wazuh, not successful execution
+        on the endpoint.
+        """
+
+        agent_id = str(agent_id)
+
+        if not re.fullmatch(r"\d{3,}", agent_id):
+            raise ValueError("Invalid Wazuh agent ID.")
+
+        if not isinstance(command, str) or not command.startswith("!"):
+            raise ValueError(
+                "Custom Active Response command must start with '!'."
+            )
+
+        if not isinstance(arguments, list) or not all(
+            isinstance(item, str) and item
+            for item in arguments
+        ):
+            raise ValueError(
+                "Arguments must be a list of non-empty strings."
+            )
+
+        response = requests.put(
+            f"{self.api_url}/active-response",
+            headers=self._headers(),
+            params={"agents_list": agent_id},
+            json={
+            "command": command,
+            "arguments": arguments,
+            "custom": True
+            },
+            verify=self.get_verify_setting(),
+            timeout=20
+        )
+
+        response.raise_for_status()
+
+        return response.json()

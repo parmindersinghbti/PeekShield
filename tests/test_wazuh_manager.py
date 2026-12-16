@@ -197,3 +197,81 @@ class TestWazuhManager(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+def test_active_response_dispatch(monkeypatch):
+    from controller.wazuh_manager import WazuhManager
+
+    manager = WazuhManager(
+        api_url="https://localhost:55000",
+        username="test-user",
+        password="test-password"
+    )
+    manager.token = "fake-token"
+
+    captured = {}
+
+    class FakeResponse:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"message": "Request accepted"}
+
+    def fake_put(url, **kwargs):
+        captured["url"] = url
+        captured.update(kwargs)
+        return FakeResponse()
+
+    monkeypatch.setattr(
+        "controller.wazuh_manager.requests.put",
+        fake_put
+    )
+
+    result = manager.run_active_response(
+        "001",
+        "!peekshield-usb",
+        ["block", r"USBSTOR\DISK&VEN_TEST"]
+    )
+
+    assert result["message"] == "Request accepted"
+    assert captured["url"].endswith("/active-response")
+    assert captured["params"] == {"agents_list": "001"}
+    assert captured["json"]["command"] == "!peekshield-usb"
+    assert captured["json"]["custom"] is True
+    assert captured["json"]["arguments"][0] == "block"
+
+
+def test_active_response_rejects_invalid_agent():
+    import pytest
+    from controller.wazuh_manager import WazuhManager
+
+    manager = WazuhManager(
+        api_url="https://localhost:55000",
+        username="test-user",
+        password="test-password"
+    )
+
+    with pytest.raises(ValueError):
+        manager.run_active_response(
+            "invalid",
+            "!peekshield-usb",
+            ["block", r"USBSTOR\TEST"]
+        )
+
+
+def test_active_response_rejects_invalid_command():
+    import pytest
+    from controller.wazuh_manager import WazuhManager
+
+    manager = WazuhManager(
+        api_url="https://localhost:55000",
+        username="test-user",
+        password="test-password"
+    )
+
+    with pytest.raises(ValueError):
+        manager.run_active_response(
+            "001",
+            "arbitrary-command",
+            ["block", r"USBSTOR\TEST"]
+        )
